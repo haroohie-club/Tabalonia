@@ -20,6 +20,9 @@ public class LeftPressedThumb : TemplatedControl
 
     
     private Point? _lastPoint;
+    private IPointer? _pointer;
+
+    public Point? LastScreenPoint { get; private set; }
     
 
     public event EventHandler<VectorEventArgs>? DragStarted
@@ -49,6 +52,23 @@ public class LeftPressedThumb : TemplatedControl
 
     protected override AutomationPeer OnCreateAutomationPeer() => new LeftPressedThumbPeer(this);
 
+
+    /// <summary>
+    /// Hands the active drag off to an external controller: clears internal drag state so that
+    /// losing pointer capture does not raise <see cref="DragCompletedEvent"/>, and returns the
+    /// pointer so the caller can re-capture it.
+    /// </summary>
+    internal IPointer? HandOffDrag()
+    {
+        var pointer = _pointer;
+
+        _pointer = null;
+        _lastPoint = null;
+        LastScreenPoint = null;
+
+        return pointer;
+    }
+
     
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
@@ -61,10 +81,12 @@ public class LeftPressedThumb : TemplatedControl
             };
 
             _lastPoint = null;
+            _pointer = null;
+            LastScreenPoint = null;
 
             RaiseEvent(ev);
         }
-        
+
         base.OnPointerCaptureLost(e);
     }
 
@@ -72,6 +94,8 @@ public class LeftPressedThumb : TemplatedControl
     {
         if (!IsLeftButtonPressed(e))
             return;
+
+        LastScreenPoint = GetScreenPoint(e);
         
         if (_lastPoint.HasValue)
         {
@@ -107,7 +131,10 @@ public class LeftPressedThumb : TemplatedControl
             return;
         
         e.Handled = true;
+        e.Pointer.Capture(this);
+        _pointer = e.Pointer;
         _lastPoint = e.GetPosition(this);
+        LastScreenPoint = GetScreenPoint(e);
 
         var ev = new VectorEventArgs
         {
@@ -123,13 +150,13 @@ public class LeftPressedThumb : TemplatedControl
     
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        if (!IsLeftButtonPressed(e))
-            return;
-        
         if (_lastPoint.HasValue)
         {
             e.Handled = true;
             _lastPoint = null;
+            _pointer = null;
+            LastScreenPoint = GetScreenPoint(e);
+            e.Pointer.Capture(null);
 
             var ev = new VectorEventArgs
             {
@@ -138,6 +165,8 @@ public class LeftPressedThumb : TemplatedControl
             };
 
             RaiseEvent(ev);
+
+            LastScreenPoint = null;
         }
     }
 
@@ -155,6 +184,21 @@ public class LeftPressedThumb : TemplatedControl
 
         return point.Properties.IsMiddleButtonPressed;
     }
+
+
+    private Point? GetScreenPoint(PointerEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+
+        if (topLevel is null)
+            return null;
+
+        Point pointInTopLevel = e.GetPosition(topLevel);
+        PixelPoint screenPoint = topLevel.PointToScreen(pointInTopLevel);
+
+        return new Point(screenPoint.X, screenPoint.Y);
+    }
+    
     
     private class LeftPressedThumbPeer : ControlAutomationPeer
     {
